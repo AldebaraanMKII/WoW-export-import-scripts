@@ -1079,16 +1079,11 @@ function Restore-All-Accounts-Main {
 		DELETE FROM `acore_characters`.`account_data` WHERE `accountID` NOT IN (SELECT `id` FROM `acore_auth`.`account`);
 		DELETE FROM `acore_characters`.`arena_team` WHERE `captainGuid` NOT IN (SELECT `guid` FROM `acore_characters`.`characters`);
 		DELETE FROM `acore_characters`.`battleground_deserters` WHERE `guid` NOT IN (SELECT `guid` FROM `acore_characters`.`characters`);
-		DELETE FROM `acore_characters`.`beastmaster_tamed_pets` WHERE `owner_guid` NOT IN (SELECT `guid` FROM `acore_characters`.`characters`);
 		DELETE FROM `acore_characters`.`calendar_events` WHERE `creator` NOT IN (SELECT `guid` FROM `acore_characters`.`characters`);
 		DELETE FROM `acore_characters`.`calendar_invites` WHERE `invitee` NOT IN (SELECT `guid` FROM `acore_characters`.`characters`);
 		DELETE FROM `acore_characters`.`calendar_invites` WHERE `sender` NOT IN (SELECT `guid` FROM `acore_characters`.`characters`);
 		DELETE FROM `acore_characters`.`channels_bans` WHERE `playerGUID` NOT IN (SELECT `guid` FROM `acore_characters`.`characters`);
 		DELETE FROM `acore_characters`.`character_account_data` WHERE `guid` NOT IN (SELECT `guid` FROM `acore_characters`.`characters`);
-		DELETE FROM `acore_characters`.`custom_reagent_bank` WHERE `character_id` NOT IN (SELECT `guid` FROM `acore_characters`.`characters`);
-		DELETE FROM `acore_characters`.`custom_transmogrification` WHERE `Owner` NOT IN (SELECT `guid` FROM `acore_characters`.`characters`);
-		DELETE FROM `acore_characters`.`custom_transmogrification_sets` WHERE `Owner` NOT IN (SELECT `guid` FROM `acore_characters`.`characters`);
-		DELETE FROM `acore_characters`.`custom_unlocked_appearances` WHERE `account_id` NOT IN (SELECT `id` FROM `acore_auth`.`account`);
 		DELETE FROM `acore_characters`.`gm_ticket` WHERE `playerGuid` NOT IN (SELECT `guid` FROM `acore_characters`.`characters`);
 		DELETE FROM `acore_characters`.`group_member` WHERE `memberGuid` NOT IN (SELECT `guid` FROM `acore_characters`.`characters`);
 		DELETE FROM `acore_characters`.`groups` WHERE `leaderGuid` NOT IN (SELECT `guid` FROM `acore_characters`.`characters`);
@@ -1146,7 +1141,6 @@ function Restore-All-Accounts-Main {
 		DELETE FROM `acore_characters`.`guild_bank_right` WHERE `guildid` NOT IN (SELECT `guildid` FROM `acore_characters`.`guild`);
 		DELETE FROM `acore_characters`.`guild_bank_tab` WHERE `guildid` NOT IN (SELECT `guildid` FROM `acore_characters`.`guild`);
 		DELETE FROM `acore_characters`.`guild_eventlog` WHERE `guildid` NOT IN (SELECT `guildid` FROM `acore_characters`.`guild`);
-		DELETE FROM `acore_characters`.`guild_house` WHERE `guild` NOT IN (SELECT `guildid` FROM `acore_characters`.`guild`);
 		DELETE FROM `acore_characters`.`guild_member_withdraw` WHERE `guid` NOT IN (SELECT `guid` FROM `acore_characters`.`characters`);
 		DELETE FROM `acore_characters`.`guild_member` WHERE `guildid` NOT IN (SELECT `guildid` FROM `acore_characters`.`guild`) OR `guid` NOT IN (SELECT `guid` FROM `acore_characters`.`characters`);
 		DELETE FROM `acore_characters`.`guild_rank` WHERE `guildid` NOT IN (SELECT `guildid` FROM `acore_characters`.`guild`);
@@ -1154,11 +1148,27 @@ function Restore-All-Accounts-Main {
 		DELETE FROM `acore_characters`.`petition_sign` WHERE `ownerguid` NOT IN (SELECT `guid` FROM `acore_characters`.`characters`);
 		
 		DELETE FROM `acore_characters`.`petition` WHERE `ownerguid` NOT IN (SELECT `guid` FROM `acore_characters`.`characters`);
-		DELETE FROM `acore_characters`.`petition_sign` WHERE `ownerguid` NOT IN (SELECT `guid` FROM `acore_characters`.`characters`) OR `playerguid` NOT IN (SELECT `guid` FROM `acore_characters`.`characters`);
-		DELETE FROM `acore_characters`.`custom_reagent_bank` WHERE `character_id` NOT IN (SELECT `guid` FROM `acore_characters`.`characters`);
-		DELETE FROM `acore_characters`.`custom_transmogrification` WHERE `Owner` NOT IN (SELECT `guid` FROM `acore_characters`.`characters`);
-		DELETE FROM `acore_characters`.`custom_transmogrification_sets` WHERE `Owner` NOT IN (SELECT `guid` FROM `acore_characters`.`characters`);'
+		DELETE FROM `acore_characters`.`petition_sign` WHERE `ownerguid` NOT IN (SELECT `guid` FROM `acore_characters`.`characters`) OR `playerguid` NOT IN (SELECT `guid` FROM `acore_characters`.`characters`);'
 ####################################################################
+		if (Table-Exists -TableName "beastmaster_tamed_pets" -ConnectionName "CharConn") { 
+			$Query += "`nDELETE FROM acore_characters.beastmaster_tamed_pets WHERE owner_guid NOT IN (SELECT guid FROM acore_characters.characters);" 
+		}
+		if (Table-Exists -TableName "custom_transmogrification" -ConnectionName "CharConn") { 
+			$Query += "`nDELETE FROM acore_characters.custom_transmogrification WHERE Owner NOT IN (SELECT guid FROM acore_characters.characters);" 
+		}
+		if (Table-Exists -TableName "custom_transmogrification_sets" -ConnectionName "CharConn") { 
+			$Query += "`nDELETE FROM acore_characters.custom_transmogrification_sets WHERE Owner NOT IN (SELECT guid FROM acore_characters.characters);" 
+		}
+		if (Table-Exists -TableName "custom_reagent_bank" -ConnectionName "CharConn") { 
+			$Query += "`nDELETE FROM acore_characters.custom_reagent_bank WHERE character_id NOT IN (SELECT guid FROM acore_characters.characters);" 
+		}
+		if (Table-Exists -TableName "custom_unlocked_appearances" -ConnectionName "CharConn") { 
+			$Query += "`nDELETE FROM acore_characters.custom_unlocked_appearances WHERE account_id NOT IN (SELECT id FROM acore_auth.account);" 
+		}
+		if (Table-Exists -TableName "guild_house" -ConnectionName "CharConn") { 
+			$Query += "`nDELETE FROM acore_characters.guild_house WHERE guild NOT IN (SELECT guildid FROM acore_characters.guild);" 
+		}
+		# Write-Host "Query: $Query" -ForegroundColor White
 		Invoke-SqlUpdate -ConnectionName "CharConn" -Query $Query | Out-Null
 ####################################################################
 		Write-Host "Deleting playerbot data..." -ForegroundColor Blue
@@ -1170,7 +1180,7 @@ function Restore-All-Accounts-Main {
 		Invoke-SqlUpdate -ConnectionName "PBotConn" -Query $Query | Out-Null
 ####################################################################
 		Write-Host "Deleting module creature data..." -ForegroundColor Blue
-		$Query = 'DELETE FROM `acore_world`.`creature` WHERE `id1` IN (601026, 190010, 300000, 290011, 601015, 200001, 200002, 190000, 601016, 93080, 199999, 55333, 100000, 500030, 98888);'
+		$Query = 'DELETE FROM `acore_world`.`creature` WHERE `id` IN (601026, 190010, 300000, 290011, 601015, 200001, 200002, 190000, 601016, 93080, 199999, 55333, 100000, 500030, 98888);'
 		Invoke-SqlUpdate -ConnectionName "WorldConn" -Query $Query | Out-Null
 ####################################################################
 		foreach ($accountFolder in $accountFolders) {
