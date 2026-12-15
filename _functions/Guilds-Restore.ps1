@@ -678,15 +678,16 @@ function Restore-All-Guilds-Main {
 ############################## PROCESS CREATURE (this is for guild house NPCs) - alter guid[0] taking into account existing creatures
 		$sqlFilePath = "$chosenFolder\creature.sql"
 		if (Test-Path -Path $sqlFilePath) {
-			if (Table-Exists -TableName "creature" -ConnectionName "WorldConn") {
+			# Read the contents of the .sql file
+			$sqlContent = Read-SqlFile -Path $sqlFilePath
+			if (-not $sqlContent) {
+				Write-Host "creature.sql is empty, skipping restore for this table." -ForegroundColor Yellow
+			} elseif (Table-Exists -TableName "creature" -ConnectionName "WorldConn") {
 				# Get the maximum GUID from the characters table
 				$ConnectionName = "WorldConn"
 				$Query = "SELECT MAX(guid) FROM creature"
 				$Column = "guid"
 				$newCreatureGuid = GetMaxValueFromColumn -ConnectionName $ConnectionName -Query $Query -Column $Column
-				
-				# Read the contents of the .sql file
-				$sqlContent = Get-Content -Path $sqlFilePath -Raw
 				
 				# Extract values inside parentheses
 				$pattern = "(?<=\().*?(?=\))"

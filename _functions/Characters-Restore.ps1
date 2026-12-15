@@ -1188,11 +1188,15 @@ function Restore-All-Accounts-Main {
 		Invoke-SqlStatements -Query $Query -ConnectionName "PBotConn" -CommandTimeout 600 -Description "playerbot cleanup" | Out-Null
 ####################################################################
 		Write-Host "Deleting module creature data..." -ForegroundColor Blue
-		$Query = 'DELETE FROM `acore_world`.`creature` WHERE `id` IN (601026, 190010, 300000, 290011, 601015, 200001, 200002, 190000, 601016, 93080, 199999, 55333, 100000, 500030, 98888);'
+		$creatureIdColumn = Get-CreatureIdColumn -ConnectionName "WorldConn"
+		$Query = 'DELETE FROM `acore_world`.`creature` WHERE `' + $creatureIdColumn + '` IN (601026, 190010, 300000, 290011, 601015, 200001, 200002, 190000, 601016, 93080, 199999, 55333, 100000, 500030, 98888);'
 		Invoke-SqlStatements -Query $Query -ConnectionName "WorldConn" -CommandTimeout 600 -Description "module creature cleanup" | Out-Null
 ####################################################################
 		if (!(Confirm-SqlConnection -ConnectionName "AuthConn")) { throw "The 'AuthConn' connection is not open." }
 		if (!(Confirm-SqlConnection -ConnectionName "CharConn")) { throw "The 'CharConn' connection is not open." }
+		# Read the target columns so account dumps can be mapped by column name
+		$accountColumns = @(Get-TableColumns -TableName "account" -ConnectionName "AuthConn")
+		$accountAccessColumns = @(Get-TableColumns -TableName "account_access" -ConnectionName "AuthConn")
 		foreach ($accountFolder in $accountFolders) {
 			$accountName = $accountFolder.Name
 			Write-Host "`nRestoring account: $accountName" -ForegroundColor Blue
@@ -1209,22 +1213,18 @@ function Restore-All-Accounts-Main {
 				if (Test-Path $accountSqlFile) {
 					# Read the content of the SQL file as a single string
 					$sqlContent = Get-Content -Path $accountSqlFile -Raw -Encoding UTF8
-					# Extract values inside parentheses
-					$pattern = "(?<=\().*?(?=\))"
-					$matches = [regex]::Matches($sqlContent, $pattern)
-					
-					$match = $matches[0].Value
-					# Split the row into individual values
-					$values = $match -split ","
-					#get the old ID
-					$oldGuid = $values[0]
-					
-					#add to list
-					$guidMappingAccounts.Add([pscustomobject]@{
-						AccountName = $accountName
-						OldGuid       = $oldGuid
-						NewGuid       = $accountId
-					}) | Out-Null
+					$accountInsertData = Get-SqlInsertData -SqlContent $sqlContent
+					if ($accountInsertData.Rows.Count -gt 0) {
+						#get the old ID
+						$oldGuid = @($accountInsertData.Rows[0])[0].Trim()
+						
+						#add to list
+						$guidMappingAccounts.Add([pscustomobject]@{
+							AccountName = $accountName
+							OldGuid       = $oldGuid
+							NewGuid       = $accountId
+						}) | Out-Null
+					}
 				}
 ####################################################################
 			} else {
@@ -1243,38 +1243,14 @@ function Restore-All-Accounts-Main {
 					# Edit: required so MySQL stores the exact bytes
 					# $sqlContent = $sqlContent -replace "_binary ", ""
 					
-					# Extract values inside parentheses
-					$pattern = "(?<=\().*?(?=\))"
-					$matches = [regex]::Matches($sqlContent, $pattern)
-					
-					# List to store modified rows
-					$modifiedRows = @()
-					
-					# Loop through each match
-					for ($i = 0; $i -lt $matches.Count; $i++) {
-						$match = $matches[$i].Value
-						
-						# Split the row into individual values
-						$values = $match -split ","
-						
-						#get the old ID
-						$oldGuid = $values[0]
-						
-						# Modify the first value with the incrementing GUID
-						$values[0] = $accountId
-						
-						# Check there's less than 25 columns add another for the Flags column (column 18)
-						if ($values.Count -lt 25) {
-							# Insert integer 0 at index 17 (making it the new 18th element)
-							$values = $values[0..16] + 0 + $values[17..($values.Count - 1)]
-						}
-						# Recreate the modified row and store it
-						$modifiedRow = "(" + ($values -join ",") + ")"
-						$modifiedRows += $modifiedRow
+					# Parse the dumped row(s) and map the values to the target columns
+					$accountInsertData = Get-SqlInsertData -SqlContent $sqlContent
+					if ($accountInsertData.Rows.Count -eq 0) {
+						Write-Host "No account row found in '_account.sql' for account '$accountName'. Skipping." -ForegroundColor Red
+						continue
 					}
-					
-					# Join the modified rows into the final SQL query
-					$modifiedSqlQuery = "INSERT INTO account VALUES " + ($modifiedRows -join ",") + ";"
+					$oldGuid = @($accountInsertData.Rows[0])[0].Trim()
+					$modifiedSqlQuery = ConvertTo-ColumnMappedInsert -TableName "account" -InsertData $accountInsertData -TargetColumns $accountColumns -ColumnOverrides @{ id = $accountId }
 					
 					#Execute the query
 					if (-not (Execute-Query -query "$modifiedSqlQuery" -tablename "account" -ConnectionName "AuthConn")) {
@@ -1294,35 +1270,16 @@ function Restore-All-Accounts-Main {
 					if (Test-Path $accountAccessSqlFile) {
 						if ((Get-Item $accountAccessSqlFile).Length -gt 0) {
 							# Read the content of the SQL file as a single string
-							$sqlContent = Get-Content -Path $accountAccessSqlFile -Raw
+							$sqlContent = Get-Content -Path $accountAccessSqlFile -Raw -Encoding UTF8
 							
-							# Extract values inside parentheses
-							$pattern = "(?<=\().*?(?=\))"
-							$matches = [regex]::Matches($sqlContent, $pattern)
-							
-							# List to store modified rows
-							$modifiedRows = @()
-							
-							# Loop through each match
-							for ($i = 0; $i -lt $matches.Count; $i++) {
-								$match = $matches[$i].Value
-								
-								# Split the row into individual values
-								$values = $match -split ","
-								
-								# Modify the first value with the incrementing GUID
-								$values[0] = $accountId
-								
-								# Recreate the modified row and store it
-								$modifiedRow = "(" + ($values -join ",") + ")"
-								$modifiedRows += $modifiedRow
-							}
-							
-							# Join the modified rows into the final SQL query
-							$modifiedSqlQuery = "INSERT INTO account_access VALUES " + ($modifiedRows -join ",") + ";"
+							# Parse the dumped row(s) and map the values to the target columns
+							$accountAccessInsertData = Get-SqlInsertData -SqlContent $sqlContent
+							$modifiedSqlQuery = ConvertTo-ColumnMappedInsert -TableName "account_access" -InsertData $accountAccessInsertData -TargetColumns $accountAccessColumns -ColumnOverrides @{ id = $accountId }
 							
 							#Execute the query
-							$accountAccessRestored = Execute-Query -query "$modifiedSqlQuery" -tablename "account_access" -ConnectionName "AuthConn"
+							if ($modifiedSqlQuery) {
+								$accountAccessRestored = Execute-Query -query "$modifiedSqlQuery" -tablename "account_access" -ConnectionName "AuthConn"
+							}
 						}
 					}
 					if ($accountAccessRestored) {
@@ -1378,46 +1335,49 @@ function Restore-All-Accounts-Main {
 ####################################################################
 		$accountSqlFile = Join-Path $accountFolder.FullName "creature.sql"
 		if (Test-Path $accountSqlFile) {
-			$ConnectionName = "WorldConn"
-			$Query = "SELECT MAX(guid) FROM creature"
-			$Column = "guid"
-			$newCreatureGuid = GetMaxValueFromColumn -ConnectionName $ConnectionName -Query $Query -Column $Column
-			
 			# Read the contents of the .sql file
-			$sqlContent = Get-Content -Path $sqlFilePath -Raw -Encoding UTF8
-			
-			# Extract values inside parentheses
-			$pattern = "(?<=\().*?(?=\))"
-			$matches = [regex]::Matches($sqlContent, $pattern)
-			
-			# List to store modified rows
-			$modifiedRows = @()
-			
-			# Loop through each match
-			for ($i = 0; $i -lt $matches.Count; $i++) {
-				$match = $matches[$i].Value
+			$sqlContent = Read-SqlFile -Path $accountSqlFile
+			if (-not $sqlContent) {
+				Write-Host "creature.sql is empty, skipping restore for this table." -ForegroundColor Yellow
+			} else {
+				$ConnectionName = "WorldConn"
+				$Query = "SELECT MAX(guid) FROM creature"
+				$Column = "guid"
+				$newCreatureGuid = GetMaxValueFromColumn -ConnectionName $ConnectionName -Query $Query -Column $Column
 				
-				# Split the row into individual values
-				$values = $match -split ","
+				# Extract values inside parentheses
+				$pattern = "(?<=\().*?(?=\))"
+				$matches = [regex]::Matches($sqlContent, $pattern)
 				
-				# Get the old GUID (first value), trim it for safety in case of spaces
-				# $oldGuid = $values[0].Trim()
-				# $oldGuid = $values[0]
-			
-				# Modify the first value with the incrementing GUID
-				$newCreatureGuidValue = $newCreatureGuid + $i
-				$values[0] = $newCreatureGuidValue
+				# List to store modified rows
+				$modifiedRows = @()
 				
-				# Recreate the modified row and store it
-				$modifiedRow = "(" + ($values -join ",") + ")"
-				$modifiedRows += $modifiedRow
+				# Loop through each match
+				for ($i = 0; $i -lt $matches.Count; $i++) {
+					$match = $matches[$i].Value
+					
+					# Split the row into individual values
+					$values = $match -split ","
+					
+					# Get the old GUID (first value), trim it for safety in case of spaces
+					# $oldGuid = $values[0].Trim()
+					# $oldGuid = $values[0]
+				
+					# Modify the first value with the incrementing GUID
+					$newCreatureGuidValue = $newCreatureGuid + $i
+					$values[0] = $newCreatureGuidValue
+					
+					# Recreate the modified row and store it
+					$modifiedRow = "(" + ($values -join ",") + ")"
+					$modifiedRows += $modifiedRow
+				}
+				
+				# Join the modified rows into the final SQL query
+				$modifiedSqlQuery = "INSERT INTO creature VALUES " + ($modifiedRows -join ",") + ";"
+				
+				#Execute the query
+				Execute-Query -query "$modifiedSqlQuery" -tablename "creature" -ConnectionName "WorldConn" | Out-Null
 			}
-			
-			# Join the modified rows into the final SQL query
-			$modifiedSqlQuery = "INSERT INTO creature VALUES " + ($modifiedRows -join ",") + ";"
-			
-			#Execute the query
-			Execute-Query -query "$modifiedSqlQuery" -tablename "creature" -ConnectionName "WorldConn" | Out-Null
 		}
 ####################################################################
 		Write-Host "Dumping IDs to JSONs..." -ForegroundColor Cyan

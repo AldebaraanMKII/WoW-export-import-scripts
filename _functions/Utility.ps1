@@ -629,5 +629,367 @@ function Invoke-SqlStatements {
 	return $failed
 }
 #################################################################
+# Returns the column names of a target table in table order.  Used to map
+# account dump values by column name instead of hardcoded positions.
+function Get-TableColumns {
+	param (
+		[Parameter(Mandatory=$true)]
+		[string]$TableName,
+
+		[Parameter(Mandatory=$true)]
+		[string]$ConnectionName
+	)
+
+	$Query = "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = @TableName ORDER BY ORDINAL_POSITION;"
+	$Result = Invoke-SqlQuery -ConnectionName $ConnectionName -Query $Query -Parameters @{ TableName = $TableName } -ErrorAction Stop
+	if (-not $Result) {
+		throw "Could not find table '$TableName' in the target database."
+	}
+
+	$Columns = @()
+	foreach ($Row in $Result) {
+		$Columns += [string]$Row.COLUMN_NAME
+	}
+	return $Columns
+}
+#################################################################
+# Splits one SQL VALUES row into its values.  Commas inside quoted strings
+# or nested parentheses do not split, and backslash/doubled-quote escapes
+# inside strings are respected.
+function Split-SqlValueList {
+	param (
+		[string]$Values
+	)
+
+	$Result = @()
+	if ([string]::IsNullOrEmpty($Values)) {
+		return $Result
+	}
+
+	$Current = ""
+	$InSingle = $false
+	$InDouble = $false
+	$InBacktick = $false
+	$Depth = 0
+
+	for ($i = 0; $i -lt $Values.Length; $i++) {
+		$Ch = $Values[$i]
+
+		if ($InSingle) {
+			$Current += $Ch
+			if ($Ch -eq '\' -and ($i + 1) -lt $Values.Length) {
+				$i++
+				$Current += $Values[$i]
+				continue
+			}
+			if ($Ch -eq "'") {
+				if (($i + 1) -lt $Values.Length -and $Values[$i + 1] -eq "'") {
+					$i++
+					$Current += "'"
+					continue
+				}
+				$InSingle = $false
+			}
+			continue
+		}
+
+		if ($InDouble) {
+			$Current += $Ch
+			if ($Ch -eq '\' -and ($i + 1) -lt $Values.Length) {
+				$i++
+				$Current += $Values[$i]
+				continue
+			}
+			if ($Ch -eq '"') {
+				if (($i + 1) -lt $Values.Length -and $Values[$i + 1] -eq '"') {
+					$i++
+					$Current += '"'
+					continue
+				}
+				$InDouble = $false
+			}
+			continue
+		}
+
+		if ($InBacktick) {
+			$Current += $Ch
+			if ($Ch -eq '`') {
+				if (($i + 1) -lt $Values.Length -and $Values[$i + 1] -eq '`') {
+					$i++
+					$Current += '`'
+					continue
+				}
+				$InBacktick = $false
+			}
+			continue
+		}
+
+		if ($Ch -eq "'") { $InSingle = $true; $Current += $Ch; continue }
+		if ($Ch -eq '"') { $InDouble = $true; $Current += $Ch; continue }
+		if ($Ch -eq '`') { $InBacktick = $true; $Current += $Ch; continue }
+		if ($Ch -eq '(') { $Depth++; $Current += $Ch; continue }
+		if ($Ch -eq ')') { $Depth--; $Current += $Ch; continue }
+		if ($Ch -eq ',' -and $Depth -eq 0) {
+			$Result += $Current.Trim()
+			$Current = ""
+			continue
+		}
+		$Current += $Ch
+	}
+
+	$Result += $Current.Trim()
+	return $Result
+}
+#################################################################
+# Parses the INSERT statement(s) of a dump file into its optional column
+# list and the list of value rows.  Quoted strings may contain commas,
+# parentheses or semicolons without breaking the parser.
+function Get-SqlInsertData {
+	param (
+		[string]$SqlContent
+	)
+
+	$Columns = @()
+	$Rows = @()
+
+	if ([string]::IsNullOrWhiteSpace($SqlContent)) {
+		return [pscustomobject]@{ Columns = $Columns; Rows = $Rows }
+	}
+
+	$InsertMatches = [regex]::Matches($SqlContent, '(?i)\bINSERT\s+INTO\b')
+	foreach ($Match in $InsertMatches) {
+		$Pos = $Match.Index + $Match.Length
+		$Len = $SqlContent.Length
+
+		while ($Pos -lt $Len -and [char]::IsWhiteSpace($SqlContent[$Pos])) { $Pos++ }
+
+		# Table name (optionally backtick quoted, optionally database qualified)
+		if ($Pos -lt $Len -and $SqlContent[$Pos] -eq '`') {
+			$Pos++
+			while ($Pos -lt $Len) {
+				if ($SqlContent[$Pos] -eq '`') {
+					if (($Pos + 1) -lt $Len -and $SqlContent[$Pos + 1] -eq '`') { $Pos += 2; continue }
+					$Pos++
+					break
+				}
+				$Pos++
+			}
+		} else {
+			while ($Pos -lt $Len -and $SqlContent[$Pos] -match '[A-Za-z0-9_\.\$]') { $Pos++ }
+		}
+		while ($Pos -lt $Len -and [char]::IsWhiteSpace($SqlContent[$Pos])) { $Pos++ }
+
+		# Optional column list before VALUES
+		if ($Pos -lt $Len -and $SqlContent[$Pos] -eq '(') {
+			$ColStart = $Pos + 1
+			$Pos++
+			while ($Pos -lt $Len -and $SqlContent[$Pos] -ne ')') { $Pos++ }
+			$ColText = $SqlContent.Substring($ColStart, $Pos - $ColStart)
+			$Columns = @($ColText -split ',' | ForEach-Object { $_.Trim().Trim('`').Trim() } | Where-Object { $_ -ne '' })
+			if ($Pos -lt $Len) { $Pos++ }
+			while ($Pos -lt $Len -and [char]::IsWhiteSpace($SqlContent[$Pos])) { $Pos++ }
+		}
+
+		if (($Pos + 6) -gt $Len -or $SqlContent.Substring($Pos, 6) -ine 'VALUES') { continue }
+		$Pos += 6
+
+		while ($Pos -lt $Len) {
+			while ($Pos -lt $Len -and ([char]::IsWhiteSpace($SqlContent[$Pos]) -or $SqlContent[$Pos] -eq ',')) { $Pos++ }
+			if ($Pos -ge $Len -or $SqlContent[$Pos] -ne '(') { break }
+
+			$Pos++
+			$RowStart = $Pos
+			$Depth = 1
+			$InSingle = $false
+			$InDouble = $false
+			while ($Pos -lt $Len -and $Depth -gt 0) {
+				$Ch = $SqlContent[$Pos]
+				if ($InSingle) {
+					if ($Ch -eq '\') { $Pos += 2; continue }
+					if ($Ch -eq "'") {
+						if (($Pos + 1) -lt $Len -and $SqlContent[$Pos + 1] -eq "'") { $Pos += 2; continue }
+						$InSingle = $false
+					}
+				} elseif ($InDouble) {
+					if ($Ch -eq '\') { $Pos += 2; continue }
+					if ($Ch -eq '"') {
+						if (($Pos + 1) -lt $Len -and $SqlContent[$Pos + 1] -eq '"') { $Pos += 2; continue }
+						$InDouble = $false
+					}
+				} else {
+					if ($Ch -eq "'") { $InSingle = $true }
+					elseif ($Ch -eq '"') { $InDouble = $true }
+					elseif ($Ch -eq '(') { $Depth++ }
+					elseif ($Ch -eq ')') { $Depth-- }
+				}
+				$Pos++
+			}
+
+			if ($Depth -ne 0) { break }
+			$RowText = $SqlContent.Substring($RowStart, $Pos - $RowStart - 1)
+			$Rows += ,@(Split-SqlValueList -Values $RowText)
+		}
+	}
+
+	return [pscustomobject]@{ Columns = @($Columns); Rows = $Rows }
+}
+#################################################################
+# Converts a textual account locale ('enUS') to the numeric locale id the
+# target account table expects.  Unknown names default to enUS (0), like
+# the core's GetLocaleByName.
+function ConvertTo-LocaleId {
+	param (
+		[string]$Value
+	)
+
+	$Trimmed = $Value.Trim()
+	if ($Trimmed -ieq "NULL") { return 0 }
+	if ($Trimmed.Length -ge 2 -and $Trimmed.StartsWith("'") -and $Trimmed.EndsWith("'")) {
+		$Text = $Trimmed.Substring(1, $Trimmed.Length - 2)
+	} else {
+		$Text = $Trimmed
+	}
+	if ($Text -match '^\d+$') { return [int]$Text }
+
+	$LocaleIds = @{
+		"enus" = 0
+		"kokr" = 1
+		"frfr" = 2
+		"dede" = 3
+		"zhcn" = 4
+		"zhtw" = 5
+		"eses" = 6
+		"esmx" = 7
+		"ruru" = 8
+		"engb" = 0
+	}
+	$Key = $Text.ToLowerInvariant()
+	if ($LocaleIds.ContainsKey($Key)) {
+		return $LocaleIds[$Key]
+	}
+
+	Write-Host "Unknown account locale '$Text', defaulting to enUS (0)." -ForegroundColor Yellow
+	return 0
+}
+#################################################################
+# Builds an INSERT statement using the target table's column names.
+# Values are matched to columns through the dump's column list when present,
+# otherwise through the target column order.  The locale column is converted
+# from text to its numeric id and columns in $ColumnOverrides get new values.
+function ConvertTo-ColumnMappedInsert {
+	param (
+		[Parameter(Mandatory=$true)]
+		[string]$TableName,
+
+		[Parameter(Mandatory=$true)]
+		$InsertData,
+
+		[Parameter(Mandatory=$true)]
+		[string[]]$TargetColumns,
+
+		[hashtable]$ColumnOverrides = @{}
+	)
+
+	$Rows = @($InsertData.Rows)
+	if ($Rows.Count -eq 0) { return $null }
+
+	$SourceColumns = @($InsertData.Columns)
+	if ($SourceColumns.Count -eq 0) {
+		$ValueCount = @($Rows[0]).Count
+		$FlagsColumn = $TargetColumns | Where-Object { $_ -ieq "Flags" } | Select-Object -First 1
+		if ($ValueCount -eq $TargetColumns.Count) {
+			$SourceColumns = $TargetColumns
+		} elseif ($FlagsColumn -and $ValueCount -eq ($TargetColumns.Count - 1)) {
+			# Older account dumps do not contain the Flags column
+			$SourceColumns = @($TargetColumns | Where-Object { $_ -ine $FlagsColumn })
+		} elseif ($ValueCount -lt $TargetColumns.Count) {
+			$SourceColumns = @($TargetColumns[0..($ValueCount - 1)])
+		} else {
+			throw "Cannot import '$TableName': the dump has $ValueCount values but the target table only has $($TargetColumns.Count) columns."
+		}
+	}
+
+	$SourceIndex = @{}
+	for ($i = 0; $i -lt $SourceColumns.Count; $i++) {
+		$SourceIndex[$SourceColumns[$i].ToLowerInvariant()] = $i
+	}
+	$OverrideIndex = @{}
+	foreach ($Key in $ColumnOverrides.Keys) {
+		$OverrideIndex[$Key.ToLowerInvariant()] = $ColumnOverrides[$Key]
+	}
+
+	$UsedColumns = @()
+	foreach ($Column in $TargetColumns) {
+		$Lower = $Column.ToLowerInvariant()
+		if ($OverrideIndex.ContainsKey($Lower) -or $SourceIndex.ContainsKey($Lower)) {
+			$UsedColumns += $Column
+		}
+	}
+	if ($UsedColumns.Count -eq 0) {
+		throw "Cannot import '$TableName': no dump columns match the target table columns."
+	}
+
+	$ValueRows = @()
+	foreach ($Row in $Rows) {
+		$RowValues = @($Row)
+		if ($RowValues.Count -ne $SourceColumns.Count) {
+			throw "Cannot import '$TableName': expected $($SourceColumns.Count) values per row but found $($RowValues.Count)."
+		}
+
+		$Values = @()
+		foreach ($Column in $UsedColumns) {
+			$Lower = $Column.ToLowerInvariant()
+			if ($OverrideIndex.ContainsKey($Lower)) {
+				$Values += [string]$OverrideIndex[$Lower]
+			} else {
+				$Value = $RowValues[$SourceIndex[$Lower]].Trim()
+				if ($Lower -eq "locale") {
+					$Value = [string](ConvertTo-LocaleId -Value $Value)
+				}
+				$Values += $Value
+			}
+		}
+		$ValueRows += "(" + ($Values -join ",") + ")"
+	}
+
+	$QuotedColumns = ($UsedColumns | ForEach-Object { "``$_``" }) -join ","
+	return "INSERT INTO ``$TableName`` ($QuotedColumns) VALUES " + ($ValueRows -join ",") + ";"
+}
+#################################################################
+# Reads a .sql file and returns $null when it is missing or empty, so callers
+# can skip it instead of passing $null into regex matching.
+function Read-SqlFile {
+	param (
+		[Parameter(Mandatory=$true)]
+		[string]$Path
+	)
+
+	if ([string]::IsNullOrWhiteSpace($Path)) { return $null }
+	if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+	if ((Get-Item -LiteralPath $Path).Length -eq 0) { return $null }
+
+	$Content = Get-Content -LiteralPath $Path -Raw -Encoding UTF8
+	if ([string]::IsNullOrWhiteSpace($Content)) { return $null }
+	return $Content
+}
+#################################################################
+# Older and newer world databases name the creature template entry column
+# differently ('id1' vs 'id').  Returns whichever exists on the connection.
+function Get-CreatureIdColumn {
+	param (
+		[Parameter(Mandatory=$true)]
+		[string]$ConnectionName
+	)
+
+	$Columns = @(Get-TableColumns -TableName "creature" -ConnectionName $ConnectionName)
+	foreach ($Column in $Columns) {
+		if ($Column -ieq "id1") { return "id1" }
+	}
+	foreach ($Column in $Columns) {
+		if ($Column -ieq "id") { return "id" }
+	}
+	throw "Could not find an 'id1' or 'id' column in the creature table."
+}
+#################################################################
 #endregion
 #################################################################
