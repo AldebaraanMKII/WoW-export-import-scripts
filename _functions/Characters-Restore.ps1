@@ -708,7 +708,7 @@ function Restore-Character {
 									$ConnectionName = "CharConn"
 									$result = Check-Value-in-DB -Query $Query -ValueColumn $ValueColumn -ConnectionName $ConnectionName
 					
-									if (-not ($result)) {
+									if (!($result)) {
 										$values[0] = $accountID # Update this with the appropriate variable for the new account ID
 										
 										# Recreate the modified row and store it
@@ -1015,7 +1015,7 @@ function Restore-All-Accounts-Main {
 		# Get all backup folders under full_backups
 		$backupRoot = "$CharacterBackupDir\full_backups"
 		
-		if (-not (Test-Path $backupRoot)) {
+		if (!(Test-Path $backupRoot)) {
 			Write-Host "`nNo full backups found in '$backupRoot'." -ForegroundColor Red
 			return
 		}
@@ -1070,7 +1070,7 @@ function Restore-All-Accounts-Main {
 		DELETE FROM `acore_auth`.`account_banned` WHERE `id` NOT IN (SELECT `id` FROM `acore_auth`.`account`);
 		DELETE FROM `acore_auth`.`account_muted` WHERE `guid` NOT IN (SELECT `id` FROM `acore_auth`.`account`);
 		DELETE FROM `acore_auth`.`realmcharacters` WHERE `acctid` NOT IN (SELECT `id` FROM `acore_auth`.`account`);'
-		Invoke-SqlUpdate -ConnectionName "AuthConn" -Query $Query | Out-Null
+		Invoke-SqlStatements -Query $Query -ConnectionName "AuthConn" -CommandTimeout 600 -Description "account cleanup" | Out-Null
 ####################################################################
 		Write-Host "Deleting existing characters..." -ForegroundColor Blue
 		#delete all character data before full restore, needed because of bots that may have similar names as players
@@ -1169,7 +1169,7 @@ function Restore-All-Accounts-Main {
 			$Query += "`nDELETE FROM acore_characters.guild_house WHERE guild NOT IN (SELECT guildid FROM acore_characters.guild);" 
 		}
 		# Write-Host "Query: $Query" -ForegroundColor White
-		Invoke-SqlUpdate -ConnectionName "CharConn" -Query $Query | Out-Null
+		Invoke-SqlStatements -Query $Query -ConnectionName "CharConn" -CommandTimeout 600 -Description "character cleanup" | Out-Null
 ####################################################################
 		Write-Host "Deleting playerbot data..." -ForegroundColor Blue
 		$Query = 'DELETE FROM `acore_playerbots`.`playerbots_random_bots`;
@@ -1177,12 +1177,14 @@ function Restore-All-Accounts-Main {
 		DELETE FROM `acore_playerbots`.`playerbots_account_type`;
 		DELETE FROM `acore_playerbots`.`playerbots_guild_tasks`;
 		DELETE FROM `acore_playerbots`.`playerbots_db_store`;'
-		Invoke-SqlUpdate -ConnectionName "PBotConn" -Query $Query | Out-Null
+		Invoke-SqlStatements -Query $Query -ConnectionName "PBotConn" -CommandTimeout 600 -Description "playerbot cleanup" | Out-Null
 ####################################################################
 		Write-Host "Deleting module creature data..." -ForegroundColor Blue
 		$Query = 'DELETE FROM `acore_world`.`creature` WHERE `id` IN (601026, 190010, 300000, 290011, 601015, 200001, 200002, 190000, 601016, 93080, 199999, 55333, 100000, 500030, 98888);'
-		Invoke-SqlUpdate -ConnectionName "WorldConn" -Query $Query | Out-Null
+		Invoke-SqlStatements -Query $Query -ConnectionName "WorldConn" -CommandTimeout 600 -Description "module creature cleanup" | Out-Null
 ####################################################################
+		if (!(Confirm-SqlConnection -ConnectionName "AuthConn")) { throw "The 'AuthConn' connection is not open." }
+		if (!(Confirm-SqlConnection -ConnectionName "CharConn")) { throw "The 'CharConn' connection is not open." }
 		foreach ($accountFolder in $accountFolders) {
 			$accountName = $accountFolder.Name
 			Write-Host "`nRestoring account: $accountName" -ForegroundColor Blue

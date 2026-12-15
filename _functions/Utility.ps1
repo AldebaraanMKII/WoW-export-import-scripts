@@ -40,7 +40,7 @@ function Backup-TableData {
 	)
 
 	# $backupDirFull = "$CharacterBackupDir\$AccountName\$characterName ($CurrentDate) - $Race $Class $Gender LV$Level"
-	if (-not (Test-Path $BackupDir)) {
+	if (!(Test-Path $BackupDir)) {
 		New-Item -Path $BackupDir -ItemType Directory | Out-Null
 	}
 	
@@ -70,7 +70,7 @@ function Backup-TableData-Array {
 	
 	# Create backup directory
 	# $backupDirFull = "$CharacterBackupDir\$AccountName\$characterName ($CurrentDate) - $Race $Class $Gender LV$Level"
-	if (-not (Test-Path $BackupDir)) {
+	if (!(Test-Path $BackupDir)) {
 		New-Item -Path $BackupDir -ItemType Directory | Out-Null
 	}
 	
@@ -418,6 +418,211 @@ function GetMaxValueFromColumn {
 	# Write-Host "newID: $newID"
 			
 	return $newID
+}
+#################################################################
+# Reopens one of the target connections declared in the config file.
+# SimplySql keeps the dead connection object after a timeout, so it has to be
+# closed before the same connection name can be opened again.
+function Open-TargetConnection {
+	param (
+		[Parameter(Mandatory=$true)]
+		[string]$ConnectionName
+	)
+
+	switch ($ConnectionName) {
+		"AuthConn"  { $database = $TargetDatabaseAuth }
+		"CharConn"  { $database = $TargetDatabaseCharacters }
+		"WorldConn" { $database = $TargetDatabaseWorld }
+		"PBotConn"  { $database = $TargetDatabasePlayerbots }
+		default { throw "Unknown connection name '$ConnectionName'." }
+	}
+
+	Close-SqlConnection -ConnectionName $ConnectionName -ErrorAction SilentlyContinue | Out-Null
+
+	$credential = New-Object System.Management.Automation.PSCredential($TargetUsername, (ConvertTo-SecureString $TargetPassword -AsPlainText -Force))
+	Open-MySqlConnection -Server $TargetServerName -Port $TargetPort -Database $database -Credential $credential -ConnectionName $ConnectionName | Out-Null
+}
+#################################################################
+# A command timeout closes the underlying session while SimplySql keeps
+# handing out the dead connection object, so every later command fails with
+# "Connection 'x' is not open." and Table-Exists starts reporting that every
+# table is missing.  This checks the connection and rebuilds it when needed.
+function Confirm-SqlConnection {
+	param (
+		[Parameter(Mandatory=$true)]
+		[string]$ConnectionName
+	)
+
+	try {
+		Invoke-SqlScalar -ConnectionName $ConnectionName -Query "SELECT 1" -ErrorAction Stop | Out-Null
+		return $true
+	} catch {
+		# the connection is gone, rebuild it below
+	}
+
+	try {
+		Open-TargetConnection -ConnectionName $ConnectionName
+	} catch {
+		Write-Host "Could not reopen the '$ConnectionName' connection: $($_.Exception.Message)" -ForegroundColor Red
+		return $false
+	}
+
+	Write-Host "Re-opened the '$ConnectionName' connection." -ForegroundColor Yellow
+	return $true
+}
+#################################################################
+# Splits a batch of statements into single statements.  A plain -split ";"
+# would cut inside a string such as WHERE name = 'a;b', so the text is walked
+# and only a semicolon outside of quotes and comments ends a statement.
+function Split-SqlStatements {
+	param (
+		[string]$Sql
+	)
+
+	if ([string]::IsNullOrWhiteSpace($Sql)) {
+		return @()
+	}
+
+	$statements = @()
+	$current = ""
+	$inSingle = $false
+	$inDouble = $false
+	$inBacktick = $false
+	$inLineComment = $false
+	$inBlockComment = $false
+
+	for ($i = 0; $i -lt $Sql.Length; $i++) {
+		$ch = $Sql[$i]
+		$next = if (($i + 1) -lt $Sql.Length) { $Sql[$i + 1] } else { [char]0 }
+
+		if ($inLineComment) {
+			if ($ch -eq "`n") { $inLineComment = $false }
+			continue
+		}
+
+		if ($inBlockComment) {
+			if ($ch -eq '*' -and $next -eq '/') {
+				$inBlockComment = $false
+				$i++
+			}
+			continue
+		}
+
+		if (!($inSingle -or $inDouble -or $inBacktick)) {
+			if ($ch -eq '-' -and $next -eq '-') {
+				$inLineComment = $true
+				$i++
+				continue
+			}
+			if ($ch -eq '#') {
+				$inLineComment = $true
+				continue
+			}
+			if ($ch -eq '/' -and $next -eq '*') {
+				$inBlockComment = $true
+				$i++
+				continue
+			}
+		}
+
+		if ($ch -eq "'" -and -not ($inDouble -or $inBacktick)) {
+			# '' inside a string is an escaped quote, not the end of the string
+			if ($inSingle -and $next -eq "'") {
+				$current += "''"
+				$i++
+				continue
+			}
+			$inSingle = -not $inSingle
+			$current += $ch
+			continue
+		}
+
+		if ($ch -eq '"' -and -not ($inSingle -or $inBacktick)) {
+			if ($inDouble -and $next -eq '"') {
+				$current += '""'
+				$i++
+				continue
+			}
+			$inDouble = -not $inDouble
+			$current += $ch
+			continue
+		}
+
+		if ($ch -eq '`' -and -not ($inSingle -or $inDouble)) {
+			if ($inBacktick -and $next -eq '`') {
+				$current += '``'
+				$i++
+				continue
+			}
+			$inBacktick = -not $inBacktick
+			$current += $ch
+			continue
+		}
+
+		if ($ch -eq ';' -and -not ($inSingle -or $inDouble -or $inBacktick)) {
+			$statement = $current.Trim()
+			if ($statement -ne "") {
+				$statements += $statement
+			}
+			$current = ""
+			continue
+		}
+
+		$current += $ch
+	}
+
+	$lastStatement = $current.Trim()
+	if ($lastStatement -ne "") {
+		$statements += $lastStatement
+	}
+
+	return $statements
+}
+#################################################################
+# Runs a batch of statements one at a time.  A single slow statement can no
+# longer time out the whole batch and kill the connection, and a statement that
+# fails (for example on a table the core does not have) is reported instead of
+# aborting the rest of the cleanup.
+function Invoke-SqlStatements {
+	param (
+		[Parameter(Mandatory=$true)]
+		[string]$Query,
+
+		[Parameter(Mandatory=$true)]
+		[string]$ConnectionName,
+
+		[int]$CommandTimeout = 600,
+
+		[string]$Description = ""
+	)
+
+	$statements = @(Split-SqlStatements -Sql $Query)
+	$total = $statements.Count
+	$index = 0
+	$failed = 0
+
+	foreach ($statement in $statements) {
+		$index++
+
+		if (!(Confirm-SqlConnection -ConnectionName $ConnectionName)) {
+			$failed++
+			Write-Host "($ConnectionName) Statement $index/$total was skipped, the connection is not open." -ForegroundColor Red
+			continue
+		}
+
+		try {
+			Invoke-SqlUpdate -ConnectionName $ConnectionName -Query $statement -CommandTimeout $CommandTimeout -ErrorAction Stop | Out-Null
+		} catch {
+			$failed++
+			Write-Host "($ConnectionName) Statement $index/$total failed: $($_.Exception.Message)" -ForegroundColor Red
+		}
+	}
+
+	if ($failed -gt 0) {
+		Write-Host "($ConnectionName) $failed of $total statements failed ($Description)." -ForegroundColor Red
+	}
+
+	return $failed
 }
 #################################################################
 #endregion
