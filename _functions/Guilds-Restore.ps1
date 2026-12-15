@@ -9,6 +9,7 @@ function Restore-Guild {
 		[string]$BackupDir
 	)
 	
+	$guildRestoreFailed = $false
 	#Check if guild exists
 	$Query = "SELECT guildid FROM guild WHERE name = '$GuildName' LIMIT 1;"
 	$ValueColumn = "guildid"
@@ -76,14 +77,6 @@ function Restore-Guild {
 		# get the old ID cleanly
 		$oldGuid = [regex]::Match($parts[0], "\d+").Value
 
-		#add to list
-		$guidMappingGuilds.Add([pscustomobject]@{
-			GuildName	= $GuildName
-			OldGuildGuid	= $oldGuid
-			NewGuildGuid	= $newGuildID
-			GuildLeaderID	= $characterID
-		}) | Out-Null
-					
 		$parts[0] = $newGuildID
 		$parts[2] = $characterID
 		
@@ -92,7 +85,18 @@ function Restore-Guild {
 		$modifiedSqlQuery = "INSERT INTO `guild` VALUES $modifiedRow;"
 		
 		# Execute
-		Execute-Query -query $modifiedSqlQuery -tablename "guild" -ConnectionName "CharConn"
+		if (-not (Execute-Query -query $modifiedSqlQuery -tablename "guild" -ConnectionName "CharConn")) {
+			Write-Host "Guild $GuildName could not be restored. Skipping remaining guild data." -ForegroundColor Red
+			return
+		}
+		
+		#add to list
+		$guidMappingGuilds.Add([pscustomobject]@{
+			GuildName	= $GuildName
+			OldGuildGuid	= $oldGuid
+			NewGuildGuid	= $newGuildID
+			GuildLeaderID	= $characterID
+		}) | Out-Null
 ############################## PROCESS GUILD_RANK, GUILD_BANK_RIGHT, GUILD_BANK_TAB
 		# guild_bank_right, guild_bank_tab, guild_rank = guildid[0]
 		$tables = @(
@@ -119,7 +123,7 @@ function Restore-Guild {
 				$modifiedSqlQuery = "INSERT IGNORE INTO $table VALUES " + ($modifiedRows -join ",") + ";"
 				# Output the modified SQL to verify
 				# Write-Host "`nModified SQL: $modifiedSqlQuery"
-				Execute-Query -query $modifiedSqlQuery -tablename $table -ConnectionName "CharConn"
+				if (-not (Execute-Query -query $modifiedSqlQuery -tablename $table -ConnectionName "CharConn")) { $guildRestoreFailed = $true }
 			}
 		}
 ############################### PROCESS GUILD_MEMBER.SQL
@@ -155,14 +159,19 @@ function Restore-Guild {
 		
 			if ($modifiedRows.Count -gt 0) {
 				# Clean up target table for this guild
-				Invoke-SqlUpdate -ConnectionName "CharConn" -Query "DELETE FROM guild_member WHERE guildid = $newGuildID" | Out-Null
+				try {
+					Invoke-SqlUpdate -ConnectionName "CharConn" -Query "DELETE FROM guild_member WHERE guildid = $newGuildID" -ErrorAction Stop | Out-Null
+				} catch {
+					$guildRestoreFailed = $true
+					Write-Host "Failed to clear existing guild_member rows: $($_.Exception.Message)" -ForegroundColor Red
+				}
 		
 				# Construct and execute final query
 				$finalQuery = "INSERT INTO `guild_member` VALUES " + ($modifiedRows -join ",") + ";"
 				
 				# FINAL SAFETY: If the original file had escaped quotes like \', 
 				# MySQL might need them. But usually, just sending the string works.
-				Execute-Query -query $finalQuery -tablename "guild_member" -ConnectionName "CharConn"
+				if (-not (Execute-Query -query $finalQuery -tablename "guild_member" -ConnectionName "CharConn")) { $guildRestoreFailed = $true }
 			}
 		}
 ############################# PROCESS GUILD_BANK_EVENTLOG.SQL
@@ -190,7 +199,7 @@ function Restore-Guild {
 			$modifiedSqlQuery = "INSERT IGNORE INTO guild_bank_eventlog VALUES " + ($modifiedRows -join ",") + ";"
 			# Output the modified SQL to verify
 			# Write-Host "`nModified SQL: $modifiedSqlQuery"
-			Execute-Query -query $modifiedSqlQuery -tablename "guild_bank_eventlog" -ConnectionName "CharConn"
+			if (-not (Execute-Query -query $modifiedSqlQuery -tablename "guild_bank_eventlog" -ConnectionName "CharConn")) { $guildRestoreFailed = $true }
 			# }
 		}
 ############################# PROCESS GUILD_EVENTLOG.SQL
@@ -230,7 +239,7 @@ function Restore-Guild {
 			$modifiedSqlQuery = "INSERT IGNORE INTO guild_eventlog VALUES " + ($modifiedRows -join ",") + ";"
 			# Output the modified SQL to verify
 			# Write-Host "`nModified SQL: $modifiedSqlQuery"
-			Execute-Query -query $modifiedSqlQuery -tablename "guild_eventlog" -ConnectionName "CharConn"
+			if (-not (Execute-Query -query $modifiedSqlQuery -tablename "guild_eventlog" -ConnectionName "CharConn")) { $guildRestoreFailed = $true }
 			# }
 		}
 		
@@ -251,7 +260,7 @@ function Restore-Guild {
 					$modifiedSqlQuery = "INSERT IGNORE INTO guild_member_withdraw VALUES " + ($modifiedRows -join ",") + ";"
 					# Output the modified SQL to verify
 					# Write-Host "`nModified SQL: $modifiedSqlQuery"
-					Execute-Query -query $modifiedSqlQuery -tablename "guild_member_withdraw" -ConnectionName "CharConn"
+					if (-not (Execute-Query -query $modifiedSqlQuery -tablename "guild_member_withdraw" -ConnectionName "CharConn")) { $guildRestoreFailed = $true }
 					# }
 				#else set it as guild leader ID
 				} else {
@@ -262,7 +271,7 @@ function Restore-Guild {
 					$modifiedSqlQuery = "INSERT IGNORE INTO guild_member_withdraw VALUES " + ($modifiedRows -join ",") + ";"
 					# Output the modified SQL to verify
 					# Write-Host "`nModified SQL: $modifiedSqlQuery"
-					Execute-Query -query $modifiedSqlQuery -tablename "guild_member_withdraw" -ConnectionName "CharConn"
+					if (-not (Execute-Query -query $modifiedSqlQuery -tablename "guild_member_withdraw" -ConnectionName "CharConn")) { $guildRestoreFailed = $true }
 					# }
 				}
 			}
@@ -335,7 +344,7 @@ function Restore-Guild {
 				# Write-Host "`nModified SQL: $modifiedSqlQuery"
 				
 				#Execute the query
-				Execute-Query -query $modifiedSqlQuery -tablename "item_instance" -ConnectionName "CharConn"
+				if (-not (Execute-Query -query $modifiedSqlQuery -tablename "item_instance" -ConnectionName "CharConn")) { $guildRestoreFailed = $true }
 				
 ################################ PROCESS GUILD_BANK_ITEM - alter guidid[0] and item_guid[3]
 				$sqlFilePath = "$BackupDir\guild_bank_item.sql"
@@ -385,7 +394,7 @@ function Restore-Guild {
 						# Write-Host "`nModified SQL: $modifiedSqlQuery"
 						
 						#Execute the query
-						Execute-Query -query $modifiedSqlQuery -tablename "guild_bank_item" -ConnectionName "CharConn"
+						if (-not (Execute-Query -query $modifiedSqlQuery -tablename "guild_bank_item" -ConnectionName "CharConn")) { $guildRestoreFailed = $true }
 					} else {
 						Write-Host "Table 'guild_bank_item' does not exist, skipping restore for this table." -ForegroundColor Red
 					}
@@ -443,7 +452,7 @@ function Restore-Guild {
 				# Write-Host "`nModified SQL: $modifiedSqlQuery"
 				
 				#Execute the query
-				Execute-Query -query $modifiedSqlQuery -tablename "guild_house" -ConnectionName "CharConn"
+				if (-not (Execute-Query -query $modifiedSqlQuery -tablename "guild_house" -ConnectionName "CharConn")) { $guildRestoreFailed = $true }
 #################################################################
 			} else {
 				Write-Host "Table 'guild_house' does not exist, skipping restore for this table." -ForegroundColor Red
@@ -451,7 +460,11 @@ function Restore-Guild {
 		}
 #################################################################
 		$stopwatch.Stop()
-		Write-Host "Successfully imported guild $GuildName in $($stopwatch.Elapsed.TotalSeconds) seconds. Returning to menu..." -ForegroundColor Green
+		if ($guildRestoreFailed) {
+			Write-Host "Guild $GuildName imported with errors in $($stopwatch.Elapsed.TotalSeconds) seconds. Returning to menu..." -ForegroundColor Red
+		} else {
+			Write-Host "Successfully imported guild $GuildName in $($stopwatch.Elapsed.TotalSeconds) seconds. Returning to menu..." -ForegroundColor Green
+		}
 	} else {
 		Write-Host "No guild file found. Aborting..." -ForegroundColor Red
 	}
@@ -705,7 +718,7 @@ function Restore-All-Guilds-Main {
 				# Write-Host "`nModified SQL: $modifiedSqlQuery"
 				
 				#Execute the query
-				Execute-Query -query $modifiedSqlQuery -tablename "creature" -ConnectionName "WorldConn"
+				Execute-Query -query $modifiedSqlQuery -tablename "creature" -ConnectionName "WorldConn" | Out-Null
 			} else {
 				Write-Host "Table 'creature' does not exist, skipping restore for this table." -ForegroundColor Red
 			}

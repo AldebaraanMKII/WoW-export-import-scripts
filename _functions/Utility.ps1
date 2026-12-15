@@ -114,10 +114,14 @@ function Execute-Query {
 		# if ($TableName -in @("character_settings")) {
 			# Write-Output "[$($TableName)] Query: $Query"
 		# }
-		Invoke-SqlUpdate -ConnectionName $ConnectionName -Query $Query | Out-Null
+		# SimplySql errors are non-terminating by default, so -ErrorAction Stop is
+		# required for the catch block to see failed inserts/updates.
+		Invoke-SqlUpdate -ConnectionName $ConnectionName -Query $Query -ErrorAction Stop | Out-Null
 		# Write-Output "Query for $TableName executed successfully." -ForegroundColor Green
+		return $true
 	} catch {
-		Write-Output "($TableName) An error occurred: $_" -ForegroundColor Red
+		Write-Host "($TableName) An error occurred: $($_.Exception.Message)" -ForegroundColor Red
+		return $false
 	}
 }
 #################################################################
@@ -133,7 +137,7 @@ function Table-Exists {
 
 	try {
 		$query = "SHOW TABLES LIKE '$TableName'"
-		$result = Invoke-SqlQuery -ConnectionName $ConnectionName -Query $query 3>$null		#supress warnings when no results found
+		$result = Invoke-SqlQuery -ConnectionName $ConnectionName -Query $query -ErrorAction Stop 3>$null		#supress warnings when no results found
 		return ($null -ne $result)
 	}
 	catch {
@@ -152,7 +156,7 @@ function Check-Value-in-DB {
 		$value = $null
 		try {
 			# Write-Host "Check-Value-in-DB Query: $Query" -ForegroundColor Cyan
-			$Result = Invoke-SqlQuery -ConnectionName $ConnectionName -Query $Query 3>$null		#supress warnings when no results found
+			$Result = Invoke-SqlQuery -ConnectionName $ConnectionName -Query $Query -ErrorAction Stop 3>$null		#supress warnings when no results found
 			# $Result = Invoke-SqlScalar -ConnectionName $ConnectionName -Query $Query 3>$null		#supress warnings when no results found
 			
 			if ($Result) {
@@ -185,7 +189,7 @@ function Get-ItemNameById {
 	$Query = "SELECT name FROM item_template WHERE entry = @ItemId"
 	
 	try {
-		$Result = Invoke-SqlQuery -ConnectionName "WorldConn" -Query $Query -Parameters @{ ItemId = $ItemId } 3>$null		#supress warnings when no results found
+		$Result = Invoke-SqlQuery -ConnectionName "WorldConn" -Query $Query -Parameters @{ ItemId = $ItemId } -ErrorAction Stop 3>$null		#supress warnings when no results found
 		if ($Result -and $Result.name) {
 			# Write-Host "Item ID $ItemId name found: $Result.name."
 			return $Result.name

@@ -7,6 +7,7 @@ function Restore-Character {
 		[int]$accountID,
 		[string]$BackupDir
 	)
+	$characterRestoreFailed = $false
 ############## PROCESS CHARACTERS.SQL
 	# Write-Host "folder is $BackupDir"
 	# $sqlFilePath = "$BackupDir\*\$folder\characters.sql"
@@ -80,7 +81,10 @@ function Restore-Character {
 			# Output the modified SQL to verify
 			# Write-Output "`nModified SQL: $modifiedSqlQuery"
 			# Execute the query
-			Execute-Query -query "$modifiedSqlQuery" -tablename "characters" -ConnectionName "CharConn"
+			if (-not (Execute-Query -query "$modifiedSqlQuery" -tablename "characters" -ConnectionName "CharConn")) {
+				Write-Host "Character $($characterName) could not be restored. Skipping remaining data." -ForegroundColor Red
+				return
+			}
 			# } else {
 				# Write-Host "`nNo characters.sql rows modified. Report this to the script developer." -ForegroundColor Red
 				# return
@@ -171,7 +175,7 @@ function Restore-Character {
 						# Write-Host "`nModified SQL: $modifiedSqlQuery"
 						
 						#Execute the query
-						Execute-Query -query "$modifiedSqlQuery" -tablename $table -ConnectionName "CharConn"
+						if (-not (Execute-Query -query "$modifiedSqlQuery" -tablename $table -ConnectionName "CharConn")) { $characterRestoreFailed = $true }
 					} else {
 						Write-Host "Table '$table' does not exist, skipping restore for this table." -ForegroundColor Yellow
 					}
@@ -216,7 +220,7 @@ function Restore-Character {
 						$modifiedSqlQuery = "INSERT INTO character_homebind VALUES " + ($modifiedRows -join ",") + ";"
 						
 						#Execute the query
-						Execute-Query -query "$modifiedSqlQuery" -tablename "character_homebind" -ConnectionName "CharConn"
+						if (-not (Execute-Query -query "$modifiedSqlQuery" -tablename "character_homebind" -ConnectionName "CharConn")) { $characterRestoreFailed = $true }
 					} else {
 						Write-Host "Table 'character_homebind' does not exist, skipping restore for this table." -ForegroundColor Red
 					}
@@ -293,7 +297,7 @@ function Restore-Character {
 						# Write-Host "`nModified SQL: $modifiedSqlQuery"
 						
 						#Execute the query
-						Execute-Query -query "$modifiedSqlQuery" -tablename "character_pet" -ConnectionName "CharConn"
+						if (-not (Execute-Query -query "$modifiedSqlQuery" -tablename "character_pet" -ConnectionName "CharConn")) { $characterRestoreFailed = $true }
 ############################################ PROCESS OTHER PET TABLES
 						$tables = @(
 							@("pet_aura", 1),
@@ -351,7 +355,7 @@ function Restore-Character {
 									# Write-Host "`nModified SQL: $modifiedSqlQuery"
 									
 									#Execute the query
-									Execute-Query -query "$modifiedSqlQuery" -tablename $table -ConnectionName "CharConn"
+									if (-not (Execute-Query -query "$modifiedSqlQuery" -tablename $table -ConnectionName "CharConn")) { $characterRestoreFailed = $true }
 								} else {
 									Write-Host "Table '$table' does not exist, skipping restore for this table." -ForegroundColor Red
 								}
@@ -435,7 +439,7 @@ function Restore-Character {
 					# Write-Host "`nModified SQL: $modifiedSqlQuery"
 					
 					#Execute the query
-					Execute-Query -query "$modifiedSqlQuery" -tablename "item_instance" -ConnectionName "CharConn"
+					if (-not (Execute-Query -query "$modifiedSqlQuery" -tablename "item_instance" -ConnectionName "CharConn")) { $characterRestoreFailed = $true }
 					
 ############################################ PROCESS CHARACTER_INVENTORY - guid[0], bag[1], item[3]
 					$sqlFilePath = "$BackupDir\character_inventory.sql"
@@ -496,7 +500,7 @@ function Restore-Character {
 							# Write-Host "`nModified SQL: $modifiedSqlQuery"
 							
 							#Execute the query
-							Execute-Query -query "$modifiedSqlQuery" -tablename "character_inventory" -ConnectionName "CharConn"
+							if (-not (Execute-Query -query "$modifiedSqlQuery" -tablename "character_inventory" -ConnectionName "CharConn")) { $characterRestoreFailed = $true }
 						} else {
 							Write-Host "Table 'character_inventory' does not exist, skipping restore for this table." -ForegroundColor Red
 						}
@@ -559,7 +563,7 @@ function Restore-Character {
 							# Write-Host "`nModified SQL: $modifiedSqlQuery"
 							
 							#Execute the query
-							Execute-Query -query "$modifiedSqlQuery" -tablename "auctionhouse" -ConnectionName "CharConn"
+							if (-not (Execute-Query -query "$modifiedSqlQuery" -tablename "auctionhouse" -ConnectionName "CharConn")) { $characterRestoreFailed = $true }
 						} else {
 							Write-Host "Table 'auctionhouse' does not exist, skipping restore for this table." -ForegroundColor Red
 						}
@@ -616,7 +620,7 @@ function Restore-Character {
 							# Write-Host "`nModified SQL: $modifiedSqlQuery"
 							
 							#Execute the query
-							Execute-Query -query "$modifiedSqlQuery" -tablename "custom_transmogrification" -ConnectionName "CharConn"
+							if (-not (Execute-Query -query "$modifiedSqlQuery" -tablename "custom_transmogrification" -ConnectionName "CharConn")) { $characterRestoreFailed = $true }
 						} else {
 							Write-Host "Table 'custom_transmogrification' does not exist, skipping restore for this table." -ForegroundColor Red
 						}
@@ -670,7 +674,7 @@ function Restore-Character {
 								$modifiedSqlQuery = "INSERT INTO custom_transmogrification_sets VALUES " + ($modifiedRows -join ",") + ";"
 									
 								# Execute the query
-								Execute-Query -query $modifiedSqlQuery -tablename "custom_transmogrification_sets" -ConnectionName "CharConn"
+								if (-not (Execute-Query -query $modifiedSqlQuery -tablename "custom_transmogrification_sets" -ConnectionName "CharConn")) { $characterRestoreFailed = $true }
 							} else {
 								Write-Host "Table 'custom_transmogrification_sets' does not exist, skipping restore for this table." -ForegroundColor Red
 							}
@@ -728,7 +732,7 @@ function Restore-Character {
 									# Write-Host "`nModified SQL: $modifiedSqlQuery"
 									
 									#Execute the query
-									Execute-Query -query $modifiedSqlQuery -tablename "custom_unlocked_appearances" -ConnectionName "CharConn"
+									if (-not (Execute-Query -query $modifiedSqlQuery -tablename "custom_unlocked_appearances" -ConnectionName "CharConn")) { $characterRestoreFailed = $true }
 								}							
 							} else {
 								Write-Host "Table 'custom_unlocked_appearances' does not exist, skipping restore for this table." -ForegroundColor Red
@@ -788,7 +792,7 @@ function Restore-Character {
 							# Write-Host "`nModified SQL: $modifiedSqlQuery"
 							
 							#Execute the query
-							Execute-Query -query "$modifiedSqlQuery" -tablename "character_equipmentsets" -ConnectionName "CharConn"
+							if (-not (Execute-Query -query "$modifiedSqlQuery" -tablename "character_equipmentsets" -ConnectionName "CharConn")) { $characterRestoreFailed = $true }
 						} else {
 							Write-Host "Table 'character_equipmentsets' does not exist, skipping restore for this table." -ForegroundColor Red
 						}
@@ -800,7 +804,11 @@ function Restore-Character {
 #################################### END ITEM BRACKET
 			}
 			#endregion
-			Write-Host "Character $($characterName) restored!" -ForegroundColor Green
+			if ($characterRestoreFailed) {
+				Write-Host "Character $($characterName) restored with errors." -ForegroundColor Red
+			} else {
+				Write-Host "Character $($characterName) restored!" -ForegroundColor Green
+			}
 #################################################
 		} else {
 			Write-Host "Table 'characters' does not exist, skipping restore for this table." -ForegroundColor Red
@@ -880,7 +888,7 @@ function Restore-Multiple-Character-Tables {
 				# Output the modified SQL to verify
 				# Write-Output "`nModified SQL: $modifiedSqlQuery"
 				# Execute the query
-				Execute-Query -query "$modifiedSqlQuery" -tablename "character_social" -ConnectionName "CharConn"
+				Execute-Query -query "$modifiedSqlQuery" -tablename "character_social" -ConnectionName "CharConn" | Out-Null
 			}
 ############################################
 		}
@@ -1269,7 +1277,10 @@ function Restore-All-Accounts-Main {
 					$modifiedSqlQuery = "INSERT INTO account VALUES " + ($modifiedRows -join ",") + ";"
 					
 					#Execute the query
-					Execute-Query -query "$modifiedSqlQuery" -tablename "account" -ConnectionName "AuthConn"
+					if (-not (Execute-Query -query "$modifiedSqlQuery" -tablename "account" -ConnectionName "AuthConn")) {
+						Write-Host "Account '$accountName' could not be created. Skipping." -ForegroundColor Red
+						continue
+					}
 					
 					#add to list
 					$guidMappingAccounts.Add([pscustomobject]@{
@@ -1278,6 +1289,7 @@ function Restore-All-Accounts-Main {
 						NewGuid       = $accountId
 					}) | Out-Null
 ####################################################################
+					$accountAccessRestored = $true
 					$accountAccessSqlFile = Join-Path $accountFolder.FullName "_account_access.sql"
 					if (Test-Path $accountAccessSqlFile) {
 						if ((Get-Item $accountAccessSqlFile).Length -gt 0) {
@@ -1310,10 +1322,14 @@ function Restore-All-Accounts-Main {
 							$modifiedSqlQuery = "INSERT INTO account_access VALUES " + ($modifiedRows -join ",") + ";"
 							
 							#Execute the query
-							Execute-Query -query "$modifiedSqlQuery" -tablename "account_access" -ConnectionName "AuthConn"
+							$accountAccessRestored = Execute-Query -query "$modifiedSqlQuery" -tablename "account_access" -ConnectionName "AuthConn"
 						}
 					}
-					Write-Host "Account '$accountName' created with ID $accountId." -ForegroundColor Green
+					if ($accountAccessRestored) {
+						Write-Host "Account '$accountName' created with ID $accountId." -ForegroundColor Green
+					} else {
+						Write-Host "Account '$accountName' was created with ID $accountId, but account_access could not be restored." -ForegroundColor Red
+					}
 ####################################################################
 				} else {
 					Write-Host "Could not find '_account.sql' for account '$accountName'. Skipping." -ForegroundColor Red
@@ -1401,7 +1417,7 @@ function Restore-All-Accounts-Main {
 			$modifiedSqlQuery = "INSERT INTO creature VALUES " + ($modifiedRows -join ",") + ";"
 			
 			#Execute the query
-			Execute-Query -query "$modifiedSqlQuery" -tablename "creature" -ConnectionName "WorldConn"
+			Execute-Query -query "$modifiedSqlQuery" -tablename "creature" -ConnectionName "WorldConn" | Out-Null
 		}
 ####################################################################
 		Write-Host "Dumping IDs to JSONs..." -ForegroundColor Cyan

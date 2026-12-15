@@ -107,11 +107,11 @@ function Restore-FusionGEN {
 					return $stmt
 				})
 				# Write-Host "Modified SQL for table $($table): $modifiedSqlContent"
-				Execute-Query -query "$modifiedSqlContent" -tablename $table -ConnectionName "FusionGENConn"
+				Execute-Query -query "$modifiedSqlContent" -tablename $table -ConnectionName "FusionGENConn" | Out-Null
 #################################################################
 			} else {
 				# Write-Host "Table $($table): no INSERT statements found (table structure only). Executing SQL file as it is." -ForegroundColor Yellow
-				Execute-Query -query "$sqlContent" -tablename $table -ConnectionName "FusionGENConn"
+				Execute-Query -query "$sqlContent" -tablename $table -ConnectionName "FusionGENConn" | Out-Null
 			}
 		}
 	}
@@ -172,12 +172,12 @@ function Restore-FusionGEN {
 				})
 		
 				# Write-Host "Modified SQL for table $($table): $modifiedSqlContent"
-				Execute-Query -query "$modifiedSqlContent" -tablename $table -ConnectionName "FusionGENConn"
+				Execute-Query -query "$modifiedSqlContent" -tablename $table -ConnectionName "FusionGENConn" | Out-Null
 			}
 #################################################################
 			else {
 				# Write-Host "Table $($table): no INSERT statements found (table structure only). Executing SQL file as it is." -ForegroundColor Yellow
-				Execute-Query -query "$sqlContent" -tablename $table -ConnectionName "FusionGENConn"
+				Execute-Query -query "$sqlContent" -tablename $table -ConnectionName "FusionGENConn" | Out-Null
 			}
 		}
 	}
@@ -257,7 +257,7 @@ function Restore-FusionGEN {
 			# Output the modified SQL to verify
 			# Write-Host "SQL for table $($table): $sqlContent" -ForegroundColor White
 			
-			Execute-Query -query "$sqlContent" -tablename $table -ConnectionName "FusionGENConn"
+			Execute-Query -query "$sqlContent" -tablename $table -ConnectionName "FusionGENConn" | Out-Null
 		}
 	}
 #################################################################
