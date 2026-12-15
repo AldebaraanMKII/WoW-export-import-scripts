@@ -976,7 +976,11 @@ function Restore-Character-Main {
 				$stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 				
 				# Write-Host "folder is: $($selectedFolder.Name)"
-				Restore-Character -account $userNameToSearch -accountID $AccountId -BackupDir $selectedFolder
+				try {
+					Restore-Character -account $userNameToSearch -accountID $AccountId -BackupDir $selectedFolder
+				} catch {
+					Write-Host "Failed to restore character '$($selectedFolder.Name)': $($_.Exception.Message)" -ForegroundColor Red
+				}
 				
 				$stopwatch.Stop()
 				Write-Host "`nImport done in $($stopwatch.Elapsed.TotalSeconds) seconds. Returning to menu..." -ForegroundColor Green
@@ -988,7 +992,11 @@ function Restore-Character-Main {
 				
 				foreach ($folder in $characterFolders) {
 					# Write-Host "folder is: $folder.Name"
-					Restore-Character -account $userNameToSearch -accountID $AccountId -BackupDir $folder
+					try {
+						Restore-Character -account $userNameToSearch -accountID $AccountId -BackupDir $folder
+					} catch {
+						Write-Host "Failed to restore character '$($folder.Name)': $($_.Exception.Message)" -ForegroundColor Red
+					}
 				}
 				
 				$stopwatch.Stop()
@@ -1304,7 +1312,11 @@ function Restore-All-Accounts-Main {
 			Write-Host "Found $($characterFolders.Count) character backups for account '$accountName'." -ForegroundColor Green
 			foreach ($characterFolder in $characterFolders) {
 				$CharacterFolderList += $characterFolder	#add to folder list
-				Restore-Character -account $accountName -accountID $accountId -BackupDir $characterFolder
+				try {
+					Restore-Character -account $accountName -accountID $accountId -BackupDir $characterFolder
+				} catch {
+					Write-Host "Failed to restore character '$($characterFolder.Name)': $($_.Exception.Message)" -ForegroundColor Red
+				}
 				# Write-Host "`nTotal mappings collected: $($guidMappingCharacters.Count)" -ForegroundColor Green
 				# $guidMappingCharacters | Format-Table -AutoSize
 			}
@@ -1326,7 +1338,11 @@ function Restore-All-Accounts-Main {
 			$percent = [int](($charCounter / $totalChars) * 100)
 			Write-Progress -Activity "Restoring Characters" -Status "Processing $charCounter of $totalChars" -PercentComplete $percent
 		
-			Restore-Multiple-Character-Tables -account $accountName -accountID $accountId -BackupDir $characterFolder
+			try {
+				Restore-Multiple-Character-Tables -account $accountName -accountID $accountId -BackupDir $characterFolder
+			} catch {
+				Write-Host "Failed to restore shared character data for '$($characterFolder.Name)': $($_.Exception.Message)" -ForegroundColor Red
+			}
 		
 			if ($charCounter % 100 -eq 0) {
 				Write-Host "Processed $charCounter characters so far..." -ForegroundColor Cyan

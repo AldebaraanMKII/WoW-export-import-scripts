@@ -179,7 +179,8 @@ function Backup-Character-Main {
 							$CurCharName = $selectedCharacter.name
 							$CurCharLevel = $selectedCharacter.level
 							
-							$backupDirFull = "$CharacterBackupDir\single_backups\$userNameToSearch\$CurCharName ($CurrentDate) - $CurCharRace $CurCharClass $CurCharGender LV$CurCharLevel"
+							$SafeCharFolderName = ConvertTo-SafePathName -Name "$CurCharName ($CurrentDate) - $CurCharRace $CurCharClass $CurCharGender LV$CurCharLevel" -Fallback "UnknownCharacter"
+							$backupDirFull = "$CharacterBackupDir\single_backups\$userNameToSearch\$SafeCharFolderName"
 							if (-not (Test-Path $backupDirFull)) {
 								New-Item -Path $backupDirFull -ItemType Directory | Out-Null
 							}
@@ -214,11 +215,15 @@ function Backup-Character-Main {
 								CharacterCurMap = $selectedCharacter.map
 								CharacterCurZone = $selectedCharacter.zone
 							}
-							CreateCharacterInfoFile @characterInfoParams
+							try {
+								CreateCharacterInfoFile @characterInfoParams
 #############################################################
-							Backup-Character -characterId $selectedCharacter.guid -characterName $selectedCharacter.name -accountID $id.id -BackupDir $backupDirFull
-							# Delete empty SQL files
-							Get-ChildItem -Path $backupDirFull -Filter "*.sql" -Recurse | Where-Object { $_.Length -eq 0 } | Remove-Item
+								Backup-Character -characterId $selectedCharacter.guid -characterName $selectedCharacter.name -accountID $id.id -BackupDir $backupDirFull
+								# Delete empty SQL files
+								Get-ChildItem -Path $backupDirFull -Filter "*.sql" -Recurse | Where-Object { $_.Length -eq 0 } | Remove-Item
+							} catch {
+								Write-Host "Failed to back up character '$($selectedCharacter.name)': $($_.Exception.Message)" -ForegroundColor Red
+							}
 							$stopwatch.Stop()
 							Write-Host "Backup done in $($stopwatch.Elapsed.TotalSeconds) seconds. Returning to menu..." -ForegroundColor Green
 						}
@@ -237,7 +242,8 @@ function Backup-Character-Main {
 								$CurCharName = $character.name
 								$CurCharLevel = $character.level
 								
-								$backupDirFull = "$CharacterBackupDir\single_backups\$userNameToSearch\$CurCharName ($CurrentDate) - $CurCharRace $CurCharClass $CurCharGender LV$CurCharLevel"
+								$SafeCharFolderName = ConvertTo-SafePathName -Name "$CurCharName ($CurrentDate) - $CurCharRace $CurCharClass $CurCharGender LV$CurCharLevel" -Fallback "UnknownCharacter"
+								$backupDirFull = "$CharacterBackupDir\single_backups\$userNameToSearch\$SafeCharFolderName"
 								if (-not (Test-Path $backupDirFull)) {
 									New-Item -Path $backupDirFull -ItemType Directory | Out-Null
 								}
@@ -272,11 +278,15 @@ function Backup-Character-Main {
 									CharacterCurMap = $character.map
 									CharacterCurZone = $character.zone
 								}
-								CreateCharacterInfoFile @characterInfoParams
+								try {
+									CreateCharacterInfoFile @characterInfoParams
 #############################################################
-								Backup-Character -characterId $character.guid -characterName $character.name -accountID $id.id -Race -BackupDir $backupDirFull
-								# Delete empty SQL files
-								Get-ChildItem -Path $backupDirFull -Filter "*.sql" -Recurse | Where-Object { $_.Length -eq 0 } | Remove-Item
+									Backup-Character -characterId $character.guid -characterName $character.name -accountID $id.id -Race -BackupDir $backupDirFull
+									# Delete empty SQL files
+									Get-ChildItem -Path $backupDirFull -Filter "*.sql" -Recurse | Where-Object { $_.Length -eq 0 } | Remove-Item
+								} catch {
+									Write-Host "Failed to back up character '$($character.name)': $($_.Exception.Message)" -ForegroundColor Red
+								}
 							}
 							$stopwatch.Stop()
 							Write-Host "All characters backed up in $($stopwatch.Elapsed.TotalSeconds) seconds. Returning to menu..." -ForegroundColor Green
@@ -390,7 +400,8 @@ function Backup-All-Accounts-Main {
 						$CurCharLevel = $character.level
 
 						# $backupDirFull = "$CharacterBackupDir\$accountName\$CurCharName ($CurrentDate) - $CurCharRace $CurCharClass $CurCharGender LV$CurCharLevel"
-						$backupDirFull = Join-Path $backupDirFullAccount "$CurCharName ($CurrentDate) - $CurCharRace $CurCharClass $CurCharGender LV$CurCharLevel"
+						$SafeCharFolderName = ConvertTo-SafePathName -Name "$CurCharName ($CurrentDate) - $CurCharRace $CurCharClass $CurCharGender LV$CurCharLevel" -Fallback "UnknownCharacter"
+						$backupDirFull = Join-Path $backupDirFullAccount $SafeCharFolderName
 						if (-not (Test-Path $backupDirFull)) {
 							New-Item -Path $backupDirFull -ItemType Directory | Out-Null
 						}
@@ -424,9 +435,13 @@ function Backup-All-Accounts-Main {
 							CharacterCurMap = $character.map
 							CharacterCurZone = $character.zone
 						}
-						CreateCharacterInfoFile @characterInfoParams
+						try {
+							CreateCharacterInfoFile @characterInfoParams
 ################################################################################
-						Backup-Character -characterId $character.guid -characterName $character.name -accountID $accountId -BackupDir $backupDirFull
+							Backup-Character -characterId $character.guid -characterName $character.name -accountID $accountId -BackupDir $backupDirFull
+						} catch {
+							Write-Host "Failed to back up character '$($character.name)': $($_.Exception.Message)" -ForegroundColor Red
+						}
 					}
 ################################################################################
 				} else {

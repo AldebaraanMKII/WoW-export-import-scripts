@@ -517,6 +517,7 @@ function Restore-Guild-Main {
 		
 		# $GuildName = ($selectedFolder -split " - ")[0]
 		$GuildName = ($selectedFolder -split " - ")[0] -replace '\s*\(.*?\)', '' 
+		if ([string]::IsNullOrWhiteSpace($GuildName)) { $GuildName = "UnknownGuild" }
 		Write-Host "`nYou selected: $GuildName" -ForegroundColor Cyan
 	}
 	# All
@@ -554,7 +555,11 @@ function Restore-Guild-Main {
 				if ($FoundRow){
 					Write-Host "Character $characterNameToSearch already is a member of a guild. Try again." -ForegroundColor Red
 				} else {
-					Restore-Guild -character $characterNameToSearch -characterID $characterGuid -GuildName $GuildName -BackupDir $selectedFolder 
+					try {
+						Restore-Guild -character $characterNameToSearch -characterID $characterGuid -GuildName $GuildName -BackupDir $selectedFolder 
+					} catch {
+						Write-Host "Failed to restore guild '$GuildName': $($_.Exception.Message)" -ForegroundColor Red
+					}
 				}
 			} else {
 				Write-Host "Character name not found in database. Try again." -ForegroundColor Red
@@ -567,20 +572,25 @@ function Restore-Guild-Main {
 			foreach ($folder in $guildFolders) {
 				$selectedFolder = $folder.Name
 				$GuildName = ($selectedFolder -split " - ")[0]
+				if ([string]::IsNullOrWhiteSpace($GuildName)) { $GuildName = "UnknownGuild" }
 				
-				Write-Host "`nThe script requires a character name to transfer the guild $GuildName to." -ForegroundColor Cyan
-				# Prompt for account name
-				$characterNameToSearch = Read-Host "Enter character name"
-				
-				# check if character exists first
-				$Query = "SELECT guid FROM characters WHERE name = $characterNameToSearch LIMIT 1;"
-				$ValueColumn = "guid"
-				$ConnectionName = "CharConn"
-				$characterGuid = Check-Value-in-DB -Query $Query -ValueColumn $ValueColumn -ConnectionName $ConnectionName
-				if ($characterGuid){
-					Restore-Guild -character $characterNameToSearch -characterID $characterGuid -GuildName $GuildName -BackupDir $folder
-				} else {
-					Write-Host "Character name not found in database. Try again." -ForegroundColor Red
+				try {
+					Write-Host "`nThe script requires a character name to transfer the guild $GuildName to." -ForegroundColor Cyan
+					# Prompt for account name
+					$characterNameToSearch = Read-Host "Enter character name"
+					
+					# check if character exists first
+					$Query = "SELECT guid FROM characters WHERE name = $characterNameToSearch LIMIT 1;"
+					$ValueColumn = "guid"
+					$ConnectionName = "CharConn"
+					$characterGuid = Check-Value-in-DB -Query $Query -ValueColumn $ValueColumn -ConnectionName $ConnectionName
+					if ($characterGuid){
+						Restore-Guild -character $characterNameToSearch -characterID $characterGuid -GuildName $GuildName -BackupDir $folder
+					} else {
+						Write-Host "Character name not found in database. Try again." -ForegroundColor Red
+					}
+				} catch {
+					Write-Host "Failed to restore guild '$GuildName': $($_.Exception.Message)" -ForegroundColor Red
 				}
 			}
 		}
@@ -656,22 +666,28 @@ function Restore-All-Guilds-Main {
 		foreach ($folder in $guildFolders) {
 			$folderName = $folder.Name
 			$guildName = ($folderName -split " - ")[0] -replace '\s*\(.*?\)', '' 
+			if ([string]::IsNullOrWhiteSpace($guildName)) { $guildName = "UnknownGuild" }
 			$leaderName = ($folderName -split " - ")[1]
+			if ([string]::IsNullOrWhiteSpace($leaderName)) { $leaderName = "UnknownLeader" }
 
-			Write-Host "`nStarting restoring guild: $guildName, Leader: $leaderName" -ForegroundColor Cyan
+			try {
+				Write-Host "`nStarting restoring guild: $guildName, Leader: $leaderName" -ForegroundColor Cyan
 
-			$characterGuidResult = Invoke-SqlQuery -ConnectionName "CharConn" -Query "SELECT guid FROM characters WHERE name = @name" -Parameters @{ name = $leaderName } 3>$null		#supress warnings when no results found
-			if ($characterGuidResult) {
-				Write-Host "Found guild leader in database: $leaderName" -ForegroundColor Green
-				$characterGuid = $characterGuidResult.guid
-				$isGuildMember = Invoke-SqlQuery -ConnectionName "CharConn" -Query "SELECT guid FROM guild_member WHERE guid = @guid" -Parameters @{ guid = $characterGuid } 3>$null		#supress warnings when no results found
-				if ($isGuildMember) {
-					Write-Host "Character '$leaderName' is already in a guild. Skipping restore for guild '$guildName'." -ForegroundColor Yellow
-					continue
+				$characterGuidResult = Invoke-SqlQuery -ConnectionName "CharConn" -Query "SELECT guid FROM characters WHERE name = @name" -Parameters @{ name = $leaderName } 3>$null		#supress warnings when no results found
+				if ($characterGuidResult) {
+					Write-Host "Found guild leader in database: $leaderName" -ForegroundColor Green
+					$characterGuid = $characterGuidResult.guid
+					$isGuildMember = Invoke-SqlQuery -ConnectionName "CharConn" -Query "SELECT guid FROM guild_member WHERE guid = @guid" -Parameters @{ guid = $characterGuid } 3>$null		#supress warnings when no results found
+					if ($isGuildMember) {
+						Write-Host "Character '$leaderName' is already in a guild. Skipping restore for guild '$guildName'." -ForegroundColor Yellow
+						continue
+					}
+					Restore-Guild -character $leaderName -characterID $characterGuid -GuildName $guildName -BackupDir $folder
+				} else {
+					Write-Host "Leader character '$leaderName' not found for guild '$guildName'. Skipping restore." -ForegroundColor Red
 				}
-				Restore-Guild -character $leaderName -characterID $characterGuid -GuildName $guildName -BackupDir $folder
-			} else {
-				Write-Host "Leader character '$leaderName' not found for guild '$guildName'. Skipping restore." -ForegroundColor Red
+			} catch {
+				Write-Host "Failed to restore guild '$guildName': $($_.Exception.Message)" -ForegroundColor Red
 			}
 		}
 		

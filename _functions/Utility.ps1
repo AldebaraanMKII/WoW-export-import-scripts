@@ -991,5 +991,30 @@ function Get-CreatureIdColumn {
 	throw "Could not find an 'id1' or 'id' column in the creature table."
 }
 #################################################################
+# Makes a string safe to use as a Windows folder/file name.  Falls back to
+# $Fallback when the name is null, empty or nothing usable is left.
+function ConvertTo-SafePathName {
+	param (
+		[string]$Name,
+		[string]$Fallback = "Unknown"
+	)
+
+	if ([string]::IsNullOrWhiteSpace($Name)) { return $Fallback }
+
+	$Safe = $Name.Trim()
+	# Characters that Windows does not allow in file or folder names
+	$Safe = $Safe -replace '[\\/:*?"<>|]', '-'
+	# Control characters
+	$Safe = $Safe -replace '[\x00-\x1F]', ''
+	# Trailing dots and spaces are not allowed on Windows
+	$Safe = $Safe.Trim().TrimEnd('.', ' ')
+	# Reserved DOS device names
+	if ($Safe -match '^(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$') {
+		$Safe = "_$Safe"
+	}
+	if ([string]::IsNullOrWhiteSpace($Safe)) { return $Fallback }
+	return $Safe
+}
+#################################################################
 #endregion
 #################################################################

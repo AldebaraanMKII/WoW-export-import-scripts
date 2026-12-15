@@ -145,16 +145,22 @@ function Backup-Guild-Main {
 				
 				$CurrentDate = Get-Date -Format "yyyyMMdd_HHmmss"
 				foreach ($guild in $guildData) {
-					# $CreateDateConverted = (Get-Date (ConvertFromUnixTime -unixTime $guild.createdate)).ToString("dd/MM/yyyy HH:mm:ss")
-					# $BankMoneyConverted = ConvertToGoldSilverCopper -MoneyAmount $guild.BankMoney
-					$GuildName = $guild.name
-					$LeaderName = $guild.leader_name
-					$BackupDirFull = "$GuildBackupDir\full_backups\$SourceServerName ($($CurrentDate))"
-					$BackupDir = "$GuildBackupDir\full_backups\$SourceServerName ($($CurrentDate))\$GuildName ($CurrentDate) - $LeaderName"
-					
-					Backup-Guild -GuildID $guild.guildid `
-								-GuildName $guild.name `
-								-BackupDir $BackupDir
+					try {
+						# $CreateDateConverted = (Get-Date (ConvertFromUnixTime -unixTime $guild.createdate)).ToString("dd/MM/yyyy HH:mm:ss")
+						# $BankMoneyConverted = ConvertToGoldSilverCopper -MoneyAmount $guild.BankMoney
+						$GuildName = $guild.name
+						$LeaderName = $guild.leader_name
+						$SafeGuildName = ConvertTo-SafePathName -Name $GuildName -Fallback "UnknownGuild"
+						$SafeLeaderName = ConvertTo-SafePathName -Name $LeaderName -Fallback "UnknownLeader"
+						$BackupDirFull = "$GuildBackupDir\full_backups\$SourceServerName ($($CurrentDate))"
+						$BackupDir = "$GuildBackupDir\full_backups\$SourceServerName ($($CurrentDate))\$SafeGuildName ($CurrentDate) - $SafeLeaderName"
+						
+						Backup-Guild -GuildID $guild.guildid `
+									-GuildName $GuildName `
+									-BackupDir $BackupDir
+					} catch {
+						Write-Host "Failed to back up guild '$($guild.name)': $($_.Exception.Message)" -ForegroundColor Red
+					}
 				}
 ################################################### Handle creature table
 				Write-Host "Backing up guild NPCs..." -ForegroundColor Cyan
@@ -214,10 +220,16 @@ function Backup-Guild-Main {
 						$CurrentDate = Get-Date -Format "yyyyMMdd_HHmmss"
 						$GuildName = $selectedGuild.name
 						$LeaderName = $selectedGuild.leader_name
-						$BackupDir = "$GuildBackupDir\single_backups\$GuildName ($CurrentDate) - $LeaderName"
-						Backup-Guild -GuildID $selectedGuild.guildid `
-									-GuildName $selectedGuild.name `
-									-BackupDir $BackupDir
+						$SafeGuildName = ConvertTo-SafePathName -Name $GuildName -Fallback "UnknownGuild"
+						$SafeLeaderName = ConvertTo-SafePathName -Name $LeaderName -Fallback "UnknownLeader"
+						$BackupDir = "$GuildBackupDir\single_backups\$SafeGuildName ($CurrentDate) - $SafeLeaderName"
+						try {
+							Backup-Guild -GuildID $selectedGuild.guildid `
+										-GuildName $GuildName `
+										-BackupDir $BackupDir
+						} catch {
+							Write-Host "Failed to back up guild '$GuildName': $($_.Exception.Message)" -ForegroundColor Red
+						}
 						# Delete empty SQL files
 						Get-ChildItem -Path $GuildBackupDir -Filter "*.sql" -Recurse | Where-Object { $_.Length -eq 0 } | Remove-Item
 
@@ -228,19 +240,25 @@ function Backup-Guild-Main {
 						$stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 
 						foreach ($guild in $guildData) {
-							# $CreateDateConverted = (Get-Date (ConvertFromUnixTime -unixTime $guild.createdate)).ToString("dd/MM/yyyy HH:mm:ss")
-							# $BankMoneyConverted = ConvertToGoldSilverCopper -MoneyAmount $guild.BankMoney
+							try {
+								# $CreateDateConverted = (Get-Date (ConvertFromUnixTime -unixTime $guild.createdate)).ToString("dd/MM/yyyy HH:mm:ss")
+								# $BankMoneyConverted = ConvertToGoldSilverCopper -MoneyAmount $guild.BankMoney
 
-							$CurrentDate = Get-Date -Format "yyyyMMdd_HHmmss"
-							$GuildName = $guild.name
-							$LeaderName = $guild.leader_name
-							$BackupDir = "$GuildBackupDir\single_backups\$GuildName ($CurrentDate) - $LeaderName"
-							
-							Backup-Guild -GuildID $guild.guildid `
-										-GuildName $guild.name `
-										-BackupDir $BackupDir
-							# Delete empty SQL files
-							Get-ChildItem -Path $GuildBackupDir -Filter "*.sql" -Recurse | Where-Object { $_.Length -eq 0 } | Remove-Item
+								$CurrentDate = Get-Date -Format "yyyyMMdd_HHmmss"
+								$GuildName = $guild.name
+								$LeaderName = $guild.leader_name
+								$SafeGuildName = ConvertTo-SafePathName -Name $GuildName -Fallback "UnknownGuild"
+								$SafeLeaderName = ConvertTo-SafePathName -Name $LeaderName -Fallback "UnknownLeader"
+								$BackupDir = "$GuildBackupDir\single_backups\$SafeGuildName ($CurrentDate) - $SafeLeaderName"
+								
+								Backup-Guild -GuildID $guild.guildid `
+											-GuildName $GuildName `
+											-BackupDir $BackupDir
+								# Delete empty SQL files
+								Get-ChildItem -Path $GuildBackupDir -Filter "*.sql" -Recurse | Where-Object { $_.Length -eq 0 } | Remove-Item
+							} catch {
+								Write-Host "Failed to back up guild '$($guild.name)': $($_.Exception.Message)" -ForegroundColor Red
+							}
 						}
 						$stopwatch.Stop()
 						Write-Host "All Guilds backed up in $($stopwatch.Elapsed.TotalSeconds) seconds. Returning to menu..." -ForegroundColor Green
